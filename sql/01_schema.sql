@@ -12,15 +12,15 @@ CREATE TABLE vehicle (
     model VARCHAR(40) NOT NULL,
     year SMALLINT NOT NULL,
 
-    CONSTRAINT chk_vehicle_vin_format CHECK (vin ~ '^[A-Z0-9]{17}$'),
-    CONSTRAINT chk_vehicle_year CHECK (year BETWEEN 1900 AND 20207)
+    CONSTRAINT chk_vehicle_vin_format CHECK (vin ~ '^[A-HJ-NPR-Z0-9]{17}$'),
+    CONSTRAINT chk_vehicle_year CHECK (year BETWEEN 1900 AND 2027)
 );
 
 	CREATE TABLE transfer_application (
     application_id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     vehicle_id INTEGER NOT NULL REFERENCES vehicle (vehicle_id),
-    seller_rnokpp VARCHAR(20) NOT NULL REFERENCES person (rnokpp) ON UPDATE CASCADE,
-    buyer_rnokpp VARCHAR(20) NOT NULL REFERENCES person (rnokpp) ON UPDATE CASCADE,
+    seller_rnokpp VARCHAR(10) NOT NULL REFERENCES person (rnokpp) ON UPDATE CASCADE,
+    buyer_rnokpp VARCHAR(10) NOT NULL REFERENCES person (rnokpp) ON UPDATE CASCADE,
     status VARCHAR(20) NOT NULL DEFAULT 'submitted',
 
     CONSTRAINT chk_application_status CHECK (status IN ('submitted', 'completed', 'rejected', 'withdrawn'))
@@ -37,6 +37,7 @@ CREATE TABLE ownership (
     CONSTRAINT chk_ownership_period CHECK (valid_to IS NULL OR valid_to > valid_from)
 );
 
+CREATE UNIQUE INDEX ux_ownership_one_current ON ownership (vehicle_id) WHERE valid_to IS NULL;
 
 CREATE TABLE application_status_log (
     log_id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
