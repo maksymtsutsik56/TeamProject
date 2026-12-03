@@ -87,3 +87,24 @@ CREATE TABLE document_submission_card (
     CONSTRAINT chk_card_status CHECK (status IN ('pending', 'accepted', 'rejected'))
 );
 
+--Бізнкс правила
+
+
+--Л3: Продавець не може бути покупцем
+--просто перевіряємо в таблциі transfer_application, що власник і покупець не одна і та ж особа
+ALTER TABLE transfer_application --alter змінює структуру таблиці не чіпаючи у ній данній
+    ADD CONSTRAINT chk_seller_buyer_different CHECK (seller_rnokpp != buyer_rnokpp); 
+
+--Л2: На одне авто лише одна відкрита заява
+-- перевіряємо щоб у transfer_application не було більше однієї заявки на одне авто(vehicle_id) зі статусом 'submitted'
+
+CREATE UNIQUE INDEX uq_vehicle_open_application -- частаоквий унікальний індекс  
+ON transfer_application (vehicle_id)
+WHERE status = 'submitted';
+
+--Л1: На одне авто лише один поточний власник
+--Перевіряємо щоб у таблці ownership не було одного і тоого самого володіння на машину із одним 
+
+CREATE UNIQUE INDEX uq_vehicle_single_current_owner
+ON ownership (vehicle_id)
+WHERE valid_to IS NULL; -- у поточних власників він завжди NULL
