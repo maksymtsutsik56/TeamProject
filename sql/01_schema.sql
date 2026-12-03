@@ -37,7 +37,6 @@ CREATE TABLE ownership (
     CONSTRAINT chk_ownership_period CHECK (valid_to IS NULL OR valid_to > valid_from)
 );
 
-CREATE UNIQUE INDEX ux_ownership_one_current ON ownership (vehicle_id) WHERE valid_to IS NULL;
 
 CREATE TABLE application_status_log (
     log_id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
