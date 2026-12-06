@@ -23,7 +23,7 @@ erDiagram
         varchar owner_rnokpp FK
         integer application_id FK, UK "NULL = власник до нашої системи"
         timestamptz valid_from
-        timestamptz valid_to "NULL = поточний власник, один на авто (ux_ownership_one_current)"
+        timestamptz valid_to "NULL = поточний власник, один на авто (uq_vehicle_single_current_owner)"
     }
 
     transfer_application {
@@ -31,7 +31,7 @@ erDiagram
         integer vehicle_id FK
         varchar seller_rnokpp FK "person"
         varchar buyer_rnokpp FK "person"
-        varchar status "submitted / completed / rejected / withdrawn"
+        varchar status "submitted / completed / rejected / withdrawn; одна submitted на авто (uq_vehicle_open_application)"
     }
 
     application_status_log {
