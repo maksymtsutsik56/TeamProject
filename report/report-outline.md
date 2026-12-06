@@ -167,7 +167,8 @@ D
 ![img_5.png](img_5.png)
 
 Тестуємо Т2 - успіх
-![img_6.png](img_6.png)
+![img_6.png](img_6.png)DO $$
+
 
 Далі перевіряємо власників автомобіля, статус заявки та журнал
 ![img_7.png](img_7.png)
@@ -203,4 +204,169 @@ D
 ![img_21.png](img_21.png)
 
 Після виконання ROLLBACK власник автомобіля та статус заяви не змінилися, новий запис у журналі не з'явився. Зміни транзакції не були збережені.
+
+## Запити та перевірка індексу
+
+Реєстратор отримав VIN `TST00000000000001` і перевіряє власника та історію передач. 1 березня Анна продала авто Богдану. 4 березня Богдан відкликав заяву на продаж Вірі. Запит поточного стану повернув Богдана, а запит історії — одну передачу від Анни до Богдана. У черзі перевірки залишилась одна заява на авто з VIN, що закінчується на `04`. Підсумок за березень — 3 завершені, 1 відхилена та 1 відкликана заява.
+
+У тестовому наборі 50 авто, 53 періоди володіння та 6 заяв на 4 авто. У PostgreSQL 16.16 порівняли повторні читання за тим самим VIN. Єдина зміна — пробний індекс `ownership (vehicle_id, valid_from)` для пошуку періодів володіння одного авто за датою.
+
+| Запит | Рядки (оцінка / факт) | Звернення до буферів (shared hit) | Час виконання |
+|---|---|---|---|
+| Поточний власник | 1 / 1 | 4 | 0,057 мс |
+| Історія до індексу | 1 / 1 | 7 | 0,129 мс |
+| Історія після індексу | 1 / 1 | 7 | 0,073 мс |
+
+Для поточного власника PostgreSQL прочитав 53 рядки `ownership` послідовно й залишив 50 чинних. Для історії обидва плани використали наявний `ownership_application_id_key` для зв’язку із заявами. В обох випадках отримали ту саму передачу. Різниця часу одного запуску мала, план і кількість звернень до буферів однакові. Для цього навантаження залишаємо наявні індекси: додатковий зайняв 16 КіБ і потребував би оновлення при кожній новій передачі.
+
+Повні плани друкує [скрипт експерименту](../sql/09_index_experiment.sql).
+
+### Вивід PostgreSQL
+
+<details>
+<summary>Поточний власник</summary>
+
+```text
+QUERY PLAN
+Nested Loop  (cost=1.78..3.72 rows=1 width=37) (actual time=0.029..0.031 rows=1 loops=1)
+  Buffers: shared hit=4
+  ->  Hash Join  (cost=1.64..3.31 rows=1 width=29) (actual time=0.023..0.025 rows=1 loops=1)
+        Hash Cond: (o.vehicle_id = v.vehicle_id)
+        Buffers: shared hit=2
+        ->  Seq Scan on ownership o  (cost=0.00..1.53 rows=50 width=15) (actual time=0.004..0.007 rows=50 loops=1)
+              Filter: (valid_to IS NULL)
+              Rows Removed by Filter: 3
+              Buffers: shared hit=1
+        ->  Hash  (cost=1.62..1.62 rows=1 width=22) (actual time=0.007..0.007 rows=1 loops=1)
+              Buckets: 1024  Batches: 1  Memory Usage: 9kB
+              Buffers: shared hit=1
+              ->  Seq Scan on vehicle v  (cost=0.00..1.62 rows=1 width=22) (actual time=0.002..0.004 rows=1 loops=1)
+                    Filter: (vin = 'TST00000000000001'::bpchar)
+                    Rows Removed by Filter: 49
+                    Buffers: shared hit=1
+  ->  Index Scan using person_pkey on person p  (cost=0.14..0.40 rows=1 width=30) (actual time=0.004..0.004 rows=1 loops=1)
+        Index Cond: ((rnokpp)::text = (o.owner_rnokpp)::text)
+        Buffers: shared hit=2
+Planning:
+  Buffers: shared hit=188
+Planning Time: 0.516 ms
+Execution Time: 0.057 ms
+```
+
+</details>
+
+<details>
+<summary>Історія до індексу</summary>
+
+```text
+QUERY PLAN
+Sort  (cost=5.85..5.85 rows=1 width=50) (actual time=0.063..0.064 rows=1 loops=1)
+  Sort Key: o.valid_from, a.application_id
+  Sort Method: quicksort  Memory: 25kB
+  Buffers: shared hit=7
+  ->  Nested Loop  (cost=3.87..5.84 rows=1 width=50) (actual time=0.052..0.057 rows=1 loops=1)
+        Buffers: shared hit=7
+        ->  Hash Join  (cost=3.73..5.45 rows=1 width=42) (actual time=0.045..0.050 rows=1 loops=1)
+              Hash Cond: ((seller.rnokpp)::text = (a.seller_rnokpp)::text)
+              Buffers: shared hit=5
+              ->  Seq Scan on person seller  (cost=0.00..1.51 rows=51 width=30) (actual time=0.003..0.005 rows=51 loops=1)
+                    Buffers: shared hit=1
+              ->  Hash  (cost=3.72..3.72 rows=1 width=34) (actual time=0.034..0.035 rows=1 loops=1)
+                    Buckets: 1024  Batches: 1  Memory Usage: 9kB
+                    Buffers: shared hit=4
+                    ->  Hash Join  (cost=2.88..3.72 rows=1 width=34) (actual time=0.029..0.032 rows=1 loops=1)
+                          Hash Cond: (o.vehicle_id = v.vehicle_id)
+                          Buffers: shared hit=4
+                          ->  Merge Join  (cost=1.24..2.01 rows=26 width=38) (actual time=0.015..0.017 rows=3 loops=1)
+                                Merge Cond: (o.application_id = a.application_id)
+                                Buffers: shared hit=3
+                                ->  Index Scan using ownership_application_id_key on ownership o  (cost=0.14..12.94 rows=53 width=27) (actual time=0.005..0.006 rows=4 loops=1)
+                                      Buffers: shared hit=2
+                                ->  Sort  (cost=1.10..1.11 rows=3 width=15) (actual time=0.008..0.008 rows=3 loops=1)
+                                      Sort Key: a.application_id
+                                      Sort Method: quicksort  Memory: 25kB
+                                      Buffers: shared hit=1
+                                      ->  Seq Scan on transfer_application a  (cost=0.00..1.07 rows=3 width=15) (actual time=0.002..0.003 rows=3 loops=1)
+                                            Filter: ((status)::text = 'completed'::text)
+                                            Rows Removed by Filter: 3
+                                            Buffers: shared hit=1
+                          ->  Hash  (cost=1.62..1.62 rows=1 width=4) (actual time=0.006..0.006 rows=1 loops=1)
+                                Buckets: 1024  Batches: 1  Memory Usage: 9kB
+                                Buffers: shared hit=1
+                                ->  Seq Scan on vehicle v  (cost=0.00..1.62 rows=1 width=4) (actual time=0.001..0.003 rows=1 loops=1)
+                                      Filter: (vin = 'TST00000000000001'::bpchar)
+                                      Rows Removed by Filter: 49
+                                      Buffers: shared hit=1
+        ->  Index Scan using person_pkey on person buyer  (cost=0.14..0.38 rows=1 width=30) (actual time=0.005..0.005 rows=1 loops=1)
+              Index Cond: ((rnokpp)::text = (o.owner_rnokpp)::text)
+              Buffers: shared hit=2
+Planning:
+  Buffers: shared hit=16
+Planning Time: 0.235 ms
+Execution Time: 0.129 ms
+```
+
+</details>
+
+<details>
+<summary>Історія після індексу</summary>
+
+```text
+QUERY PLAN
+Sort  (cost=5.85..5.85 rows=1 width=50) (actual time=0.037..0.038 rows=1 loops=1)
+  Sort Key: o.valid_from, a.application_id
+  Sort Method: quicksort  Memory: 25kB
+  Buffers: shared hit=7
+  ->  Nested Loop  (cost=3.87..5.84 rows=1 width=50) (actual time=0.030..0.035 rows=1 loops=1)
+        Buffers: shared hit=7
+        ->  Hash Join  (cost=3.73..5.45 rows=1 width=42) (actual time=0.027..0.031 rows=1 loops=1)
+              Hash Cond: ((seller.rnokpp)::text = (a.seller_rnokpp)::text)
+              Buffers: shared hit=5
+              ->  Seq Scan on person seller  (cost=0.00..1.51 rows=51 width=30) (actual time=0.001..0.003 rows=51 loops=1)
+                    Buffers: shared hit=1
+              ->  Hash  (cost=3.72..3.72 rows=1 width=34) (actual time=0.021..0.021 rows=1 loops=1)
+                    Buckets: 1024  Batches: 1  Memory Usage: 9kB
+                    Buffers: shared hit=4
+                    ->  Hash Join  (cost=2.88..3.72 rows=1 width=34) (actual time=0.017..0.019 rows=1 loops=1)
+                          Hash Cond: (o.vehicle_id = v.vehicle_id)
+                          Buffers: shared hit=4
+                          ->  Merge Join  (cost=1.24..2.01 rows=26 width=38) (actual time=0.009..0.010 rows=3 loops=1)
+                                Merge Cond: (o.application_id = a.application_id)
+                                Buffers: shared hit=3
+                                ->  Index Scan using ownership_application_id_key on ownership o  (cost=0.14..12.94 rows=53 width=27) (actual time=0.003..0.003 rows=4 loops=1)
+                                      Buffers: shared hit=2
+                                ->  Sort  (cost=1.10..1.11 rows=3 width=15) (actual time=0.005..0.005 rows=3 loops=1)
+                                      Sort Key: a.application_id
+                                      Sort Method: quicksort  Memory: 25kB
+                                      Buffers: shared hit=1
+                                      ->  Seq Scan on transfer_application a  (cost=0.00..1.07 rows=3 width=15) (actual time=0.001..0.002 rows=3 loops=1)
+                                            Filter: ((status)::text = 'completed'::text)
+                                            Rows Removed by Filter: 3
+                                            Buffers: shared hit=1
+                          ->  Hash  (cost=1.62..1.62 rows=1 width=4) (actual time=0.004..0.005 rows=1 loops=1)
+                                Buckets: 1024  Batches: 1  Memory Usage: 9kB
+                                Buffers: shared hit=1
+                                ->  Seq Scan on vehicle v  (cost=0.00..1.62 rows=1 width=4) (actual time=0.001..0.003 rows=1 loops=1)
+                                      Filter: (vin = 'TST00000000000001'::bpchar)
+                                      Rows Removed by Filter: 49
+                                      Buffers: shared hit=1
+        ->  Index Scan using person_pkey on person buyer  (cost=0.14..0.38 rows=1 width=30) (actual time=0.003..0.003 rows=1 loops=1)
+              Index Cond: ((rnokpp)::text = (o.owner_rnokpp)::text)
+              Buffers: shared hit=2
+Planning:
+  Buffers: shared hit=20
+Planning Time: 0.224 ms
+Execution Time: 0.073 ms
+```
+
+</details>
+
+Розмір індексу в байтах і перевірка збігу рядків:
+
+```text
+index_bytes
+16384
+same_results
+t
+```
 

@@ -43,6 +43,12 @@ createdb vehicle_transfer
 
 Файли запускаються по порядку, кожен після попереднього.
 
+Для ролі 4 після кроків 01 і 02 виконайте одну команду в чистій БД. Генератор запускайте один раз.
+
+```bash
+psql -v ON_ERROR_STOP=1 -d vehicle_transfer -f sql/02b_generate_data.sql -f sql/06_queries.sql -f sql/09_index_experiment.sql
+```
+
 ## Документація
 
 - `docs/decisions.md`: рішення щодо моделі
