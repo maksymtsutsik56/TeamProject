@@ -135,7 +135,7 @@ END;
 
 
 -- після
-SELECT + -- очікую: 5555555555, withdrawn
+SELECT  -- очікую: 5555555555, withdrawn
 select
 owner_rnokpp, 
 transfer_application.status
