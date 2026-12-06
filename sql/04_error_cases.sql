@@ -8,7 +8,7 @@ INSERT INTO person (rnokpp, full_name) VALUES
     ('6666666666', 'Тест Покупець Кейс');
 
 INSERT INTO vehicle (vin, brand, model, year) VALUES
-    ('TESTVIN0000000002', 'BMW', 'X5', 2019);
+    ('TESTV1N0000000002', 'BMW', 'X5', 2019);
 
 INSERT INTO ownership (vehicle_id, owner_rnokpp, valid_from)
 VALUES ((SELECT vehicle_id FROM vehicle WHERE vin = 'TESTV1N0000000002'),
