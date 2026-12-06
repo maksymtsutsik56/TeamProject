@@ -1,3 +1,205 @@
+# Сервісний центр МВС: переоформлення транспортного засобу
+
+Тема 04 · Databases, KSE, осінь 2026
+
+**Команда:** Ultimate Megatron
+**Група:** 2
+
+## Команда і сценарій
+
+### Scope
+
+Одна дія: перереєстрація вже зареєстрованого авто з одного власника-фізособи на іншого. Поза межами: перша реєстрація, імпорт, митниця, оплата послуг і податків, кредити й застава, спадкування.
+
+## Джерела та припущення
+
+### Джерела
+
+1. Головний сервісний центр МВС. «Порядок перереєстрації транспортного засобу (інфографіка, відео)».
+   https://hsc.gov.ua/index/poslugi/faq/poryadok-perereyestratsiyi-transportnogo-zasobu-infografika-video
+   Дата звернення: 06.12.2026.
+   На що спирається модель:
+   - При зміні власника продавець і покупець подають документи, що посвідчують особу, свідоцтво про реєстрацію ТЗ і документ, що підтверджує правомірність набуття (договір купівлі-продажу). → таблиці `id_document`, `reg_certificate`, `sale_contract` і картка `document_submission_card`, яка збирає їх до заяви.
+   - Подається облікова картка платника податків (РНОКПП). → РНОКПП як природний ключ `person`.
+
+2. Головний сервісний центр МВС. «Як здійснити перереєстрацію авто з одного власника на іншого».
+   https://hsc.gov.ua/yak-zdijsniti-perereyestratsiyu-avto-z-odnogo-vlasnika-na-inshogo/
+   Дата звернення: 06.12.2026.
+   - Огляд ТЗ не обов'язковий і проводиться на бажання сторін. → огляду в моделі немає.
+
+### Припущення
+
+| # | Припущення | Як це в схемі | Позначка |
+|---|---|---|---|
+| 1 | **Співвласність не моделюється.** В авто рівно один поточний власник. Закон допускає спільну власність; це спрощення сценарію, а не юридичне правило. | `uq_vehicle_single_current_owner`: унікальний `ownership (vehicle_id) WHERE valid_to IS NULL` | наше спрощення |
+| 2 | **Фіксується лише підсумок перевірки.** Картка зберігає `accepted` / `rejected`, а не результат кожної з К1–К5 і не причину відмови. Свідомий вибір: для процесу важливо лише, чи можна завершити переоформлення. Якщо знадобиться деталізація, її дасть окрема таблиця «картка, правило, результат». | `document_submission_card.status` | наше спрощення |
+| 3 | **Передача набирає чинності в момент COMMIT транзакції Т2** (`07_transaction.sql`). Старий власник отримує `valid_to = now()`, новий `valid_from = now()`. У межах транзакції `now()` однаковий, тож між власниками немає ні розриву, ні перекриття. До COMMIT інші сесії бачать старого власника. | `ownership.valid_from` / `valid_to` | наше спрощення |
+| 4 | **Історія не видаляється.** Рядки `ownership` лише закриваються через `valid_to`. Відхилені й відкликані заяви лишаються з відповідним статусом, а кожна зміна статусу є в `application_status_log`. FK без `ON DELETE CASCADE` не дають видалити рядки, на які є посилання. | `ownership`, `application_status_log`, FK | наше спрощення |
+| 5 | У кожного учасника є РНОКПП. | `person.rnokpp` як PK | джерело + наше спрощення |
+| 6 | Документи подають самі сторони, без представника за довіреністю. | у картці лише паспорти продавця й покупця | наше спрощення |
+| 7 | Огляд авто не моделюється. | немає таблиці огляду | джерело |
+
+## Модель
+
+### ER-діаграма
+
+Відповідає `sql/01_schema.sql`.
+
+```mermaid
+erDiagram
+    person {
+        varchar rnokpp PK "РНОКПП, природний ключ"
+        varchar full_name
+    }
+
+    vehicle {
+        integer vehicle_id PK
+        char vin UK "17 символів"
+        varchar brand
+        varchar model
+        smallint year
+    }
+
+    ownership {
+        integer ownership_id PK
+        integer vehicle_id FK
+        varchar owner_rnokpp FK
+        integer application_id FK, UK "NULL = власник до нашої системи"
+        timestamptz valid_from
+        timestamptz valid_to "NULL = поточний власник, один на авто (uq_vehicle_single_current_owner)"
+    }
+
+    transfer_application {
+        integer application_id PK
+        integer vehicle_id FK
+        varchar seller_rnokpp FK "person"
+        varchar buyer_rnokpp FK "person"
+        varchar status "submitted / completed / rejected / withdrawn; одна submitted на авто (uq_vehicle_open_application)"
+    }
+
+    application_status_log {
+        integer log_id PK
+        integer application_id FK
+        varchar old_status "NULL для першого запису"
+        varchar new_status
+        timestamptz changed_at
+    }
+
+    id_document {
+        integer id_document_id PK
+        varchar holder_rnokpp FK
+        varchar doc_number UK
+        date valid_until
+        boolean is_revoked
+    }
+
+    reg_certificate {
+        integer reg_certificate_id PK
+        integer vehicle_id FK
+        varchar cert_number UK
+        date issued_at
+        boolean is_revoked
+    }
+
+    sale_contract {
+        integer sale_contract_id PK
+        integer vehicle_id FK "яке авто в договорі"
+        varchar seller_rnokpp FK "person"
+        varchar buyer_rnokpp FK "person"
+        varchar contract_number UK
+        date signed_at
+    }
+
+    document_submission_card {
+        integer card_id PK
+        integer application_id FK
+        integer seller_id_doc_id FK "id_document, NULL = не подано"
+        integer buyer_id_doc_id FK "id_document, NULL = не подано"
+        integer reg_certificate_id FK "NULL = не подано"
+        integer sale_contract_id FK "NULL = не подано"
+        varchar status "pending / accepted / rejected"
+    }
+
+    person ||--o{ ownership : "володіє"
+    vehicle ||--o{ ownership : "історія власників"
+    vehicle ||--o{ transfer_application : "предмет заяви"
+    person ||--o{ transfer_application : "продавець"
+    person ||--o{ transfer_application : "покупець"
+    transfer_application |o--o| ownership : "створює власника"
+    transfer_application ||--|{ application_status_log : "журнал статусів"
+    transfer_application ||--o{ document_submission_card : "картки подання"
+
+    person ||--o{ id_document : "має паспорт"
+    vehicle ||--o{ reg_certificate : "має техпаспорт"
+    vehicle ||--o{ sale_contract : "предмет договору"
+    person ||--o{ sale_contract : "продавець у договорі"
+    person ||--o{ sale_contract : "покупець у договорі"
+
+    id_document |o--o{ document_submission_card : "паспорт продавця"
+    id_document |o--o{ document_submission_card : "паспорт покупця"
+    reg_certificate |o--o{ document_submission_card : "техпаспорт"
+    sale_contract |o--o{ document_submission_card : "договір"
+```
+
+### Таблиці: 9
+
+**Реєстр**
+- `person`: будь-яка особа. PK = РНОКПП.
+- `vehicle`: незмінні дані авто (VIN, марка, модель, рік). Колонки «власник» немає.
+- `ownership`: історія власників. Поточний власник = рядок з `valid_to IS NULL`. Рядки не видаляються, лише закриваються.
+
+**Процес**
+- `transfer_application`: заява (авто, продавець, покупець, статус).
+- `application_status_log`: кожна зміна статусу заяви з часом.
+
+**Документи**
+- `id_document`: паспорт / ID-картка, належить особі.
+- `reg_certificate`: техпаспорт, належить авто.
+- `sale_contract`: договір купівлі-продажу (авто + продавець + покупець).
+- `document_submission_card`: пакет документів до заяви: 4 посилання на документи + статус перевірки. До однієї заяви може бути кілька карток (перша відхилена, друга прийнята).
+
+### Ключі
+
+- `person.rnokpp` — природний ключ (`VARCHAR(10)`, рівно 10 цифр). Усі FK на особу мають `ON UPDATE CASCADE`.
+- Решта таблиць — сурогатні `INTEGER GENERATED ALWAYS AS IDENTITY`. Вставляти власні ID не можна; у даних зв'язки шукаються за VIN і номерами документів.
+- Природні ключі документів і авто захищені `UNIQUE`: `vin`, `doc_number`, `cert_number`, `contract_number`.
+
+### Що тримає схема
+
+| # | Правило | Механізм |
+|---|---|---|
+| С1 | У кожного рядка унікальний ключ | `PRIMARY KEY` |
+| С2 | Посилання ведуть на існуючі рядки, історію не видалити | FK (`ON DELETE NO ACTION` за замовчуванням) |
+| С3 | Виправлений РНОКПП оновлюється скрізь | `ON UPDATE CASCADE` |
+| С4 | РНОКПП = 10 цифр | `chk_person_rnokpp_format` |
+| С5 | VIN = 17 символів без I, O, Q; рік 1900–2027 | `chk_vehicle_vin_format`, `chk_vehicle_year` |
+| С6 | VIN і номери документів унікальні | `UNIQUE` |
+| С7 | Лише відомі статуси | `chk_application_status`, `chk_card_status`, `chk_log_old_status`, `chk_log_new_status` |
+| С8 | Період володіння коректний | `chk_ownership_period` |
+| С9 | Запис у лозі змінює статус | `chk_log_status_changed` |
+| С10 | Одна заява створює не більше одного власника | `UNIQUE (ownership.application_id)` |
+| С11 | В авто лише один поточний власник | `uq_vehicle_single_current_owner` (унікальний індекс `WHERE valid_to IS NULL`) |
+| С12 | На авто лише одна відкрита заява | `uq_vehicle_open_application` (унікальний індекс `WHERE status = 'submitted'`) |
+| С13 | Продавець ≠ покупець | `chk_seller_buyer_different` |
+
+Статуси заяви: `submitted`, `completed`, `rejected`, `withdrawn`. Статуси картки: `pending`, `accepted`, `rejected`.
+
+### Що схема НЕ тримає (свідомо)
+
+- **Причина відмови картки** не зберігається, є лише статус `rejected`.
+- Решта бізнес-правил (продавець = поточний власник, документи від сторін заяви, не прострочені, завершення лише з `accepted` карткою) — Роль 2 і 3.
+
+### Нормалізація
+
+#### Свідомий відступ від номалізації 
+поточний статус є і в **transfer_application.status**, і в останньому рядку **application_status_log**. Можна звичайно зберігати статус лише в лозі й щоразу шукати останній запис. Але це краще, бо поточний статус читається без пошуку по лозі. Узгодженість гарантує транзакція, яка оновлює їх обдивох разом.
+
+#### Марка й модель - колонки **vehicle**, без довідника
+**brand** і **model** зберігаються в **vehicle**. Можна було альтернативно зробити довідники марок і моделей, але це не так важливо саме для логіки документів,заяв і їх перевірок так само як і можлива залежність моделі від марки. 
+
+#### **full_name** - ПІБ у одному полі
+ Я вирішив тримати ПІБ повністю в одній колонці, не бачу сенсу тримати це у окремих, ідентифікує людину саме податковий, ім'я майже нема у базі і щось з ПІБ окремо немає сенсу.
+
 ## Model and bussines rules
 
 ### Правила:
@@ -53,6 +255,52 @@
 
 
 ## Setup and procces demonstration
+
+### Запуск
+
+Кожен сценарій запускається в **новій чистій БД**:
+
+```bash
+dropdb --if-exists vehicle_transfer
+createdb vehicle_transfer
+```
+
+`ON_ERROR_STOP=1` зупиняє скрипт на першій помилці, а не продовжує мовчки.
+
+#### 1. Процес і помилки
+
+```bash
+psql -v ON_ERROR_STOP=1 -d vehicle_transfer -f sql/01_schema.sql -f sql/02_data_or_generator.sql -f sql/03_process_success.sql -f sql/04_error_cases.sql
+psql -d vehicle_transfer -f sql/05_rule_checks.sql
+```
+
+`05` запускається **без** `ON_ERROR_STOP`: файл навмисно порушує правила, тому помилки `ERROR` там очікувані. Очікуваний результат описаний у коментарях.
+
+#### 2. Запити та індекси
+
+```bash
+psql -v ON_ERROR_STOP=1 -d vehicle_transfer -f sql/01_schema.sql -f sql/02_data_or_generator.sql -f sql/02b_generate_data.sql -f sql/06_queries.sql -f sql/09_index_experiment.sql
+```
+
+Генератор `02b` запускається один раз.
+
+#### 3. Транзакція
+
+```bash
+psql -v ON_ERROR_STOP=1 -d vehicle_transfer -f sql/01_schema.sql -f sql/02_data_or_generator.sql -f sql/07_transaction.sql
+```
+
+Окрема БД обов'язкова: після `03` власник VW уже Олена, тому `07` у тій самій БД впаде.
+
+#### 4. Конкурентність (вручну)
+
+```bash
+psql -v ON_ERROR_STOP=1 -d vehicle_transfer -f sql/01_schema.sql -f sql/02_data_or_generator.sql -f sql/03_process_success.sql
+```
+
+Далі відкрийте **дві** сесії (`psql -d vehicle_transfer` у двох вікнах або дві вкладки Query Tool у pgAdmin). Виконуйте блоки з `sql/08_concurrency.sql` по черзі, як підписано в коментарях: «Сесія 1», «Сесія 2». Очікувано друга сесія чекає на блокуванні, а потім отримує помилку `23505`.
+
+### Кейси
 
 A
 Стан до: власник BMW -  продавець і статус картки pending
@@ -370,3 +618,94 @@ same_results
 t
 ```
 
+
+## Contribution record
+
+Учасник: Сафандула Олександр
+
+Роль 2: Бізнес правила, перевірка картки документів, кейси помилок
+
+Артефакти: секція правил у 01_schema.sql, 05_rule_checks.sql, 04_erorr_cases.sql(кейси A, D) і розділ бізнес правила у звіті
+
+Рішення і перевірка:
+Обрав механізми для тьор правил(частові індеки та check)
+Перевірив навмисно поршивиши правила і запуском кейсів, стан до і після і порівняння із очікуванним резльтатом
+
+
+Учасник: Остапова Олена
+
+Роль 3: Транзакції та конкурентність
+
+Артефакти: 03_process_success.sql, 07_transaction.sql, 08_concurrency.sql та розділ звіту про транзакції, кейси B, C, E, таблиця Т1|Т2 та ідемпотентність.
+
+Рішення і перевірка:
+Створила дві транзакції: Т1 для створення заяви та Т2 для завершення переоформлення автомобіля.
+Використала SELECT FOR UPDATE для блокування автомобіля, щоб друга транзакція чекала завершення першої.
+Завдяки частковому унікальному індексу друга сесія при спробі створити ще одну відкриту заяву отримує помилку 23505.
+Перевірила роботу транзакцій в pgAdmin, порівняла стан БД до та після COMMIT і ROLLBACK. 
+Перевірила конкурентність за допомогою двох сесій та ідемпотентність повторним запуском Т2.
+
+
+
+
+#
+
+Учасник: Максим [прізвище]
+
+Роль 1: модель і схема; злиття в main і здача
+
+Артефакти: 01_schema.sql (таблиці, ключі, зв'язки, обмеження формату), 02_data_or_generator.sql, docs/diagrams/er_diagram.md, docs/decisions.md, docs/role1_handout.md, README.md, docs/sources_and_assumptions.md
+
+Ключове рішення:
+Історія власників через таблицю ownership з valid_from/valid_to замість колонки «власник» у vehicle: поточний власник = valid_to IS NULL, історія не губиться і не дублюється.
+РНОКПП — природний ключ person; решта ключів сурогатні (IDENTITY), бо в заяв, карток, документів і логу немає стабільного природного ідентифікатора.
+
+Як перевірено:
+Запуск схеми й даних у чистій БД (PostgreSQL 16.4). Навмисні порушення обмежень: VIN з літерою O, рік 2030, РНОКПП із 9 цифр, другий поточний власник авто. Усі відхилені, а коректні дані вставляються.
+
+
+#
+
+Учасник: Сердюк Сергій
+
+Роль 4: Запити і performance
+
+У гілці role4-queries закомітив генератор тестових даних, 4 SQL-запити та експеримент з індексом. Додав результати EXPLAIN до звіту
+
+## AI disclosure
+
+Сафандула Олександр:
+
+мінімальні тестові данні для перевірки Л2 і підгоотовчі данні для кейсу A
+
+Внутрішній план роботи команди та розподіл ролей
+
+виправляв синтактис та помагав брейнштормити
+
+Claude, 06.12.2026 — аналіз готовності проєкту й план дій; код AI не змінював.
+
+ще клод зібрав звіт(вже із готових частин, які ми самі писали) та зробив презентацію
+
+#
+
+
+Остапова Єлєна:
+- допомога з коригуванням структури для Т2.3
+- струрування текстового опису транзакцій
+- допомога у формуванні сценарію 03_process_success.sql на основі вже написаних транзакцій
+- коригування синтаксису для тестових запитів у pg admin
+- допомога у формуванні сценарію 03_process_success.sql на основі вже написаних транзакцій
+
+
+
+#
+Сердюк Сергій:
+Валідація синтаксису коду, перевірки.
+Генератор рандомних 48 записів.
+
+
+#
+Максим:
+- Claude (Anthropic): пояснення понять (природні й сурогатні ключі, нормалізація, індекси), обговорення варіантів моделі.
+- Вибір сутностей і ключів, відмова від таблиць співробітника, сервісного центру й огляду, модель картки документів — власні рішення; Claude допомагав оформити їх у DDL і mermaid-діаграму.
+- Згенеровано Claude: 02_data_or_generator.sql, README.md, docs/diagrams/er_diagram.md, docs/role1_handout.md, правки в 01_schema.sql (формат VIN, межа року, VARCHAR(10) для РНОКПП), заміна тестових VIN у 05_rule_checks.sql, чернетка docs/sources_and_assumptions.md.
