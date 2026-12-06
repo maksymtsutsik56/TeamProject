@@ -6,7 +6,7 @@ INSERT INTO person (rnokpp, full_name) VALUES
     ('4444444444', 'Тест Покупець Другий');
 
 INSERT INTO vehicle (vin, brand, model, year) VALUES
-    ('TESTVIN0000000001', 'Volkswagen', 'Golf', 2016);
+    ('TESTV1N0000000001', 'Volkswagen', 'Golf', 2016);
 
 
 
@@ -23,7 +23,7 @@ WHERE seller_rnokpp = buyer_rnokpp;
 -- 2. Спроба порушення
 INSERT INTO
 transfer_application (vehicle_id, seller_rnokpp, buyer_rnokpp)
-VALUES ((SELECT vehicle_id FROM vehicle WHERE vin = 'TESTVIN0000000001'), '1111111111', '1111111111');
+VALUES ((SELECT vehicle_id FROM vehicle WHERE vin = 'TESTV1N0000000001'), '1111111111', '1111111111');
 
 -- 3. Помилка, яка має виникнути: 
 -- ERROR: new row for relation "transfer_application" violates check constraint "chk_seller_buyer_different"
@@ -45,21 +45,21 @@ WHERE seller_rnokpp = buyer_rnokpp;
 INSERT INTO 
 transfer_application (vehicle_id, seller_rnokpp, buyer_rnokpp)
 VALUES (
-    (SELECT vehicle_id FROM vehicle WHERE vin = 'TESTVIN0000000001'), '1111111111', '2222222222');
+    (SELECT vehicle_id FROM vehicle WHERE vin = 'TESTV1N0000000001'), '1111111111', '2222222222');
 
 
 
 -- 1. Стан до
 SELECT *
 FROM transfer_application
-WHERE vehicle_id = (SELECT vehicle_id FROM vehicle WHERE vin = 'TESTVIN0000000001') AND status = 'submitted';
+WHERE vehicle_id = (SELECT vehicle_id FROM vehicle WHERE vin = 'TESTV1N0000000001') AND status = 'submitted';
 
 --одна угода
 
 -- 2. Спроба порушення
 INSERT INTO 
 transfer_application (vehicle_id, seller_rnokpp, buyer_rnokpp)
-VALUES ((SELECT vehicle_id FROM vehicle WHERE vin = 'TESTVIN0000000001'), '3333333333', '4444444444');
+VALUES ((SELECT vehicle_id FROM vehicle WHERE vin = 'TESTV1N0000000001'), '3333333333', '4444444444');
 
 -- 3. Помилка, яка має виникнути: 
 -- ERROR: duplicate key value violates unique constraint "uq_vehicle_open_application"
@@ -68,7 +68,7 @@ VALUES ((SELECT vehicle_id FROM vehicle WHERE vin = 'TESTVIN0000000001'), '33333
 -- 4. Стан після (має бути таким самим до інсерту)
 SELECT *
 FROM transfer_application
-WHERE vehicle_id = (SELECT vehicle_id FROM vehicle WHERE vin = 'TESTVIN0000000001') AND status = 'submitted';
+WHERE vehicle_id = (SELECT vehicle_id FROM vehicle WHERE vin = 'TESTV1N0000000001') AND status = 'submitted';
 
 
 
@@ -84,14 +84,14 @@ WHERE vehicle_id = (SELECT vehicle_id FROM vehicle WHERE vin = 'TESTVIN000000000
 INSERT INTO 
 ownership (vehicle_id, owner_rnokpp, application_id, valid_from, valid_to)
 VALUES (
-    (SELECT vehicle_id FROM vehicle WHERE vin = 'TESTVIN0000000001'), '1111111111', NULL, '2023-01-01', NULL);
+    (SELECT vehicle_id FROM vehicle WHERE vin = 'TESTV1N0000000001'), '1111111111', NULL, '2023-01-01', NULL);
 
 
 
 -- 1. Стан до
 SELECT *
 FROM ownership
-WHERE vehicle_id = (SELECT vehicle_id FROM vehicle WHERE vin = 'TESTVIN0000000001');
+WHERE vehicle_id = (SELECT vehicle_id FROM vehicle WHERE vin = 'TESTV1N0000000001');
 
 --поточний власник
 
@@ -99,16 +99,16 @@ WHERE vehicle_id = (SELECT vehicle_id FROM vehicle WHERE vin = 'TESTVIN000000000
 INSERT INTO 
 ownership (vehicle_id, owner_rnokpp, application_id, valid_from, valid_to)
 VALUES (
-    (SELECT vehicle_id FROM vehicle WHERE vin = 'TESTVIN0000000001'), '2222222222', NULL, '2023-01-02', NULL);
+    (SELECT vehicle_id FROM vehicle WHERE vin = 'TESTV1N0000000001'), '2222222222', NULL, '2023-01-02', NULL);
 
 -- 3. Помилка, яка має виникнути: 
--- ERROR: duplicate key value violates unique constraint "uq_vehicle_open_application"
+-- ERROR: duplicate key value violates unique constraint "uq_vehicle_single_current_owner"
 -- DETAIL:  Key (vehicle_id)=(1) already exists
 
 -- 4. Стан після (має бути таким самим до інсерту)
 SELECT *
 FROM ownership
-WHERE vehicle_id = (SELECT vehicle_id FROM vehicle WHERE vin = 'TESTVIN0000000001');
+WHERE vehicle_id = (SELECT vehicle_id FROM vehicle WHERE vin = 'TESTV1N0000000001');
 
 
 
