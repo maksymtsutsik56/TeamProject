@@ -8,14 +8,14 @@ INSERT INTO person (rnokpp, full_name) VALUES
     ('6666666666', 'Тест Покупець Кейс');
 
 INSERT INTO vehicle (vin, brand, model, year) VALUES
-    ('TESTVIN0000000002', 'BMW', 'X5', 2019);
+    ('TESTV1N0000000002', 'BMW', 'X5', 2019);
 
 INSERT INTO ownership (vehicle_id, owner_rnokpp, valid_from)
-VALUES ((SELECT vehicle_id FROM vehicle WHERE vin = 'TESTVIN0000000002'),
+VALUES ((SELECT vehicle_id FROM vehicle WHERE vin = 'TESTV1N0000000002'),
         '5555555555', '2021-07-01');
 
 INSERT INTO transfer_application (vehicle_id, seller_rnokpp, buyer_rnokpp)
-VALUES ((SELECT vehicle_id FROM vehicle WHERE vin = 'TESTVIN0000000002'),
+VALUES ((SELECT vehicle_id FROM vehicle WHERE vin = 'TESTV1N0000000002'),
         '5555555555', '6666666666');
 
 INSERT INTO id_document (holder_rnokpp, doc_number, valid_until) VALUES
@@ -23,7 +23,7 @@ INSERT INTO id_document (holder_rnokpp, doc_number, valid_until) VALUES
     ('6666666666', 'ID-TEST-0006', '2030-01-01');
 
 INSERT INTO reg_certificate (vehicle_id, cert_number, issued_at)
-VALUES ((SELECT vehicle_id FROM vehicle WHERE vin = 'TESTVIN0000000002'),
+VALUES ((SELECT vehicle_id FROM vehicle WHERE vin = 'TESTV1N0000000002'),
         'CERT-TEST-0002', '2021-07-01');
 
 -- Картка БЕЗ договору (sale_contract_id = NULL)
@@ -31,7 +31,7 @@ INSERT INTO document_submission_card
     (application_id, seller_id_doc_id, buyer_id_doc_id, reg_certificate_id, sale_contract_id)
 VALUES (
     (SELECT application_id FROM transfer_application
-     WHERE vehicle_id = (SELECT vehicle_id FROM vehicle WHERE vin = 'TESTVIN0000000002')
+     WHERE vehicle_id = (SELECT vehicle_id FROM vehicle WHERE vin = 'TESTV1N0000000002')
        AND status = 'submitted'),
     (SELECT id_document_id FROM id_document WHERE doc_number = 'ID-TEST-0005'),
     (SELECT id_document_id FROM id_document WHERE doc_number = 'ID-TEST-0006'),
@@ -49,7 +49,7 @@ from document_submission_card
 LEFT JOIN transfer_application ON document_submission_card.application_id = transfer_application.application_id
 JOIN ownership ON transfer_application.vehicle_id = ownership.vehicle_id 
 WHERE ownership.valid_to IS NULL
-AND transfer_application.vehicle_id = (select vehicle_id from vehicle where vin = 'TESTVIN0000000002') and transfer_application.status = 'submitted';
+AND transfer_application.vehicle_id = (select vehicle_id from vehicle where vin = 'TESTV1N0000000002') and transfer_application.status = 'submitted';
 
 
 UPDATE document_submission_card
@@ -101,7 +101,7 @@ from document_submission_card
 LEFT JOIN transfer_application ON document_submission_card.application_id = transfer_application.application_id
 JOIN ownership ON transfer_application.vehicle_id = ownership.vehicle_id 
 WHERE ownership.valid_to IS NULL
-AND transfer_application.vehicle_id = (select vehicle_id from vehicle where vin = 'TESTVIN0000000002') and transfer_application.status = 'submitted';
+AND transfer_application.vehicle_id = (select vehicle_id from vehicle where vin = 'TESTV1N0000000002') and transfer_application.status = 'submitted';
 
 
 -------------------
@@ -115,7 +115,7 @@ transfer_application.status
 from transfer_application
 JOIN ownership ON transfer_application.vehicle_id = ownership.vehicle_id 
 WHERE ownership.valid_to IS NULL
-AND transfer_application.vehicle_id = (select vehicle_id from vehicle where vin = 'TESTVIN0000000002');
+AND transfer_application.vehicle_id = (select vehicle_id from vehicle where vin = 'TESTV1N0000000002');
 
 
 --
@@ -123,24 +123,23 @@ AND transfer_application.vehicle_id = (select vehicle_id from vehicle where vin 
 BEGIN ;
     UPDATE transfer_application 
     SET status = 'withdrawn'
-    WHERE vehicle_id = (SELECT vehicle_id FROM vehicle WHERE vin = 'TESTVIN0000000002')
+    WHERE vehicle_id = (SELECT vehicle_id FROM vehicle WHERE vin = 'TESTV1N0000000002')
     AND status = 'submitted';
     INSERT INTO application_status_log (application_id, old_status, new_status)
     VALUES(
     (SELECT application_id
      FROM transfer_application
-     WHERE vehicle_id = (SELECT vehicle_id FROM vehicle WHERE vin = 'TESTVIN0000000002')
+     WHERE vehicle_id = (SELECT vehicle_id FROM vehicle WHERE vin = 'TESTV1N0000000002')
 ), 'submitted', 'withdrawn');
 END;
 
 
 -- після
 SELECT  -- очікую: 5555555555, withdrawn
-select
 owner_rnokpp, 
 transfer_application.status
 from transfer_application
 JOIN ownership ON transfer_application.vehicle_id = ownership.vehicle_id 
 WHERE ownership.valid_to IS NULL
-AND transfer_application.vehicle_id = (select vehicle_id from vehicle where vin = 'TESTVIN0000000002');
+AND transfer_application.vehicle_id = (select vehicle_id from vehicle where vin = 'TESTV1N0000000002');
 
